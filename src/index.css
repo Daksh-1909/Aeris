@@ -869,10 +869,202 @@
     opacity: 0.75;
   }
 
+  /* Month-End Summary */
+  .month-selector {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    margin-block-end: 2rem;
+  }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: 1.1fr 0.9fr;
+    gap: 1.75rem;
+    align-items: stretch;
+  }
+
+  .summary-stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1rem;
+  }
+
+  .stat-card {
+    background-color: var(--color-secondary);
+    color: var(--color-base);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .stat-value {
+    font-family: var(--font-display);
+    font-size: 2rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--color-accent);
+  }
+
+  .stat-label {
+    font-size: 0.85rem;
+    opacity: 0.85;
+  }
+
+  .summary-breakdown {
+    margin-block-start: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .breakdown-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .breakdown-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+
+  .breakdown-track {
+    block-size: 7px;
+    border-radius: 999px;
+    background-color: color-mix(in oklab, var(--color-secondary) 14%, transparent);
+    overflow: hidden;
+  }
+
+  .breakdown-fill {
+    block-size: 100%;
+    border-radius: 999px;
+    background-color: var(--color-accent);
+    transition: inline-size 0.35s ease;
+  }
+
+  .pinned-spotlight {
+    background-color: var(--color-secondary);
+    color: var(--color-base);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-strong);
+  }
+
+  .pinned-spotlight__img {
+    inline-size: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+  }
+
+  .pinned-spotlight__body {
+    padding: 1.35rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    flex: 1;
+  }
+
+  .pinned-badge {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    background-color: var(--color-accent);
+    color: var(--color-base);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  /* Post Photo Upload */
+  .upload-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    min-block-size: 280px;
+    border: 2px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: 1.5rem;
+    text-align: center;
+    cursor: pointer;
+    background-color: var(--surface-alt);
+    transition: border-color 0.16s ease;
+  }
+
+  .upload-dropzone:hover {
+    border-color: var(--color-accent);
+  }
+
+  .upload-preview {
+    inline-size: 100%;
+    max-block-size: 260px;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+  }
+
+  .upload-input-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .category-pills {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-block-start: 0.75rem;
+    padding-block-start: 0.75rem;
+    border-block-start: 1px solid color-mix(in oklab, var(--color-base) 16%, transparent);
+  }
+
+  .card-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid color-mix(in oklab, var(--color-base) 26%, transparent);
+    background: transparent;
+    color: var(--color-base);
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .card-action-btn:hover,
+  .card-action-btn.is-active {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-base);
+  }
+
   @media (max-width: 920px) {
     .hero-grid,
     .about-grid,
-    .contact-grid {
+    .contact-grid,
+    .summary-grid {
       grid-template-columns: 1fr;
     }
 

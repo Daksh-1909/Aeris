@@ -1,53 +1,33 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowUpRight,
-  Camera,
-  Cloud,
-  Compass,
-  Mail,
-  MapPin,
+  Calendar,
+  Heart,
+  ImagePlus,
   Menu,
   Moon,
-  Send,
+  Pin,
+  Sparkles,
   Sun,
-  Wind,
+  Upload,
   X,
 } from 'lucide-react';
-import { imageUrl, photographs } from './data/gallery';
+import {
+  compressImageFile,
+  formatMonthLabel,
+  getAvailableMonths,
+  getMonthSummary,
+  loadPins,
+  loadPosts,
+  savePins,
+  savePosts,
+  type AerisCategory,
+  type AerisPost,
+} from './services/aerisPostStore';
 import { runParticleThemeTransition, type ThemeMode } from './theme/particleThemeTransition';
-import type { GalleryCategory } from './types/gallery';
 
-const CATEGORIES: GalleryCategory[] = ['All', 'Cloud', 'Sky', 'Nature', 'Featured'];
-
-const PILLARS = [
-  { letter: 'A', name: 'Atmosphere', role: 'High-altitude cloud studies' },
-  { letter: 'E', name: 'Elevation', role: 'Alpine & coastal horizons' },
-  { letter: 'R', name: 'Rhythm', role: 'Passing light & weather' },
-  { letter: 'I', name: 'Index', role: 'Structured field notes' },
-];
-
-const HIGHLIGHTS = [
-  {
-    icon: Cloud,
-    title: 'Cloud Taxonomy',
-    detail: 'Altocumulus, lenticular, cirrus, and storm formations cataloged by altitude.',
-  },
-  {
-    icon: Sun,
-    title: 'Solar Windows',
-    detail: 'First light, golden hour, and twilight studies across four continents.',
-  },
-  {
-    icon: Camera,
-    title: 'Field Archive',
-    detail: 'Curated, location-tagged observations built for calm visual clarity.',
-  },
-  {
-    icon: Compass,
-    title: '60 : 20 : 10 System',
-    detail: 'Strict three-color hierarchy with particle-driven theme transitions.',
-  },
-];
+const CATEGORIES: Array<'All' | AerisCategory> = ['All', 'Sky', 'Nature', 'Moon'];
+const POST_CATEGORIES: AerisCategory[] = ['Sky', 'Nature', 'Moon'];
 
 function getSystemTheme(): ThemeMode {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -69,11 +49,28 @@ function setMetaColorScheme(value: 'light dark' | ThemeMode) {
 }
 
 export default function App() {
-  const [activeCategory, setActiveCategory] = useState<GalleryCategory>('All');
+  const [posts, setPosts] = useState<AerisPost[]>(() => loadPosts());
+  const [pins, setPins] = useState<Record<string, string>>(() => loadPins());
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const months = getAvailableMonths(loadPosts());
+    return months[0] ?? new Date().toISOString().slice(0, 7);
+  });
+  const [activeCategory, setActiveCategory] = useState<'All' | AerisCategory>('All');
+  const [showAllMonths, setShowAllMonths] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => getRenderedTheme());
-  const [formState, setFormState] = useState({ name: '', email: '', message: '' });
-  const [submitted, setSubmitted] = useState(false);
+
+  // Post form state
+  const [author, setAuthor] = useState('');
+  const [caption, setCaption] = useState('');
+  const [location, setLocation] = useState('');
+  const [category, setCategory] = useState<AerisCategory>('Sky');
+  const [capturedAt, setCapturedAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [postNotice, setPostNotice] = useState('');
+  const [isCompressing, setIsCompressing] = useState(false);
+
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -124,22 +121,99 @@ export default function App() {
     runParticleThemeTransition(toggleBtnRef.current, nextTheme, applyTheme);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!formState.name.trim() || !formState.email.trim() || !formState.message.trim()) {
-      return;
+  const availableMonths = useMemo(() => getAvailableMonths(posts), [posts]);
+
+  const monthSummary = useMemo(
+    () => getMonthSummary(posts, selectedMonth, pins),
+    [posts, selectedMonth, pins],
+  );
+
+  const visiblePosts = useMemo(() => {
+    return posts.filter((post) => {
+      const matchesMonth = showAllMonths || post.monthKey === selectedMonth;
+      const matchesCategory = activeCategory === 'All' || post.category === activeCategory;
+      return matchesMonth && matchesCategory;
+    });
+  }, [posts, showAllMonths, selectedMonth, activeCategory]);
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadError('');
+    setPostNotice('');
+    setIsCompressing(true);
+    try {
+      const compressed = await compressImageFile(file);
+      setPreviewUrl(compressed);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Could not load image.');
+    } finally {
+      setIsCompressing(false);
     }
-    setSubmitted(true);
-    setFormState({ name: '', email: '', message: '' });
   };
 
-  const featured = photographs[0];
-  const filteredPhotos =
-    activeCategory === 'All'
-      ? photographs.slice(0, 6)
-      : photographs.filter((photo) => photo.category === activeCategory);
+  const handlePublish = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setUploadError('');
+    if (!previewUrl) {
+      setUploadError('Please select a sky, nature, or moon photo first.');
+      return;
+    }
+    if (!caption.trim()) {
+      setUploadError('Please write a caption for your photo.');
+      return;
+    }
+
+    const monthKey = capturedAt.slice(0, 7);
+    const newPost: AerisPost = {
+      id: `post-${Date.now()}`,
+      author: author.trim() || 'Guest Observer',
+      caption: caption.trim(),
+      category,
+      location: location.trim() || 'Captured on phone',
+      imageUrl: previewUrl,
+      capturedAt,
+      monthKey,
+      likes: 1,
+      likedByMe: true,
+    };
+
+    const nextPosts = [newPost, ...posts];
+    setPosts(nextPosts);
+    savePosts(nextPosts);
+    setSelectedMonth(monthKey);
+    setShowAllMonths(false);
+
+    // Reset form
+    setCaption('');
+    setLocation('');
+    setPreviewUrl('');
+    setPostNotice(`Posted to ${formatMonthLabel(monthKey)}!`);
+  };
+
+  const handleToggleLike = (postId: string) => {
+    const nextPosts = posts.map((post) => {
+      if (post.id !== postId) return post;
+      const liked = !post.likedByMe;
+      return {
+        ...post,
+        likedByMe: liked,
+        likes: Math.max(0, post.likes + (liked ? 1 : -1)),
+      };
+    });
+    setPosts(nextPosts);
+    savePosts(nextPosts);
+  };
+
+  const handlePinForMonth = (post: AerisPost) => {
+    const nextPins = { ...pins, [post.monthKey]: post.id };
+    setPins(nextPins);
+    savePins(nextPins);
+    setSelectedMonth(post.monthKey);
+  };
 
   const isDark = theme === 'dark';
+  const heroPost = monthSummary.pinnedPost ?? posts[0];
 
   return (
     <>
@@ -155,17 +229,14 @@ export default function App() {
           </a>
 
           <nav className={menuOpen ? 'nav-links is-open' : 'nav-links'} aria-label="Main navigation">
-            <a className="nav-link" href="#about" onClick={() => setMenuOpen(false)}>
-              About
+            <a className="nav-link" href="#summary" onClick={() => setMenuOpen(false)}>
+              Month Summary
             </a>
-            <a className="nav-link" href="#pillars" onClick={() => setMenuOpen(false)}>
-              Pillars
+            <a className="nav-link" href="#post" onClick={() => setMenuOpen(false)}>
+              Post Photo
             </a>
-            <a className="nav-link" href="#archive" onClick={() => setMenuOpen(false)}>
-              Archive
-            </a>
-            <a className="nav-link" href="#contact" onClick={() => setMenuOpen(false)}>
-              Contact
+            <a className="nav-link" href="#gallery" onClick={() => setMenuOpen(false)}>
+              Gallery
             </a>
           </nav>
 
@@ -183,8 +254,8 @@ export default function App() {
               <span>{isDark ? 'Light' : 'Dark'}</span>
             </button>
 
-            <a className="btn btn-primary btn-sm" href="#contact">
-              Get in Touch
+            <a className="btn btn-primary btn-sm" href="#post">
+              Post a Shot
             </a>
 
             <button
@@ -206,60 +277,50 @@ export default function App() {
             <div>
               <span className="hero-badge">
                 <span className="hero-badge-dot" aria-hidden="true" />
-                Independent Sky Journal · 60:20:10
+                Open Sky, Nature &amp; Moon Journal
               </span>
 
-              <span className="hero-greeting">Observation is a form of care</span>
+              <span className="hero-greeting">Built for phone shots · Open to everyone</span>
               <h1 className="hero-title">
-                Stories of the <span className="accent-text">open sky</span>.
+                Share the <span className="accent-text">sky</span> you caught today.
               </h1>
               <p className="hero-subtitle">
-                Cloud studies, changing weather &amp; quiet horizons.
+                Post sky, nature &amp; moon photos with captions, get month-end summaries, and pin
+                the best shot of the month.
               </p>
               <p className="hero-description">
-                AERIS documents passing light and atmospheric formations across mountain
-                ridges, coastlines, and forests — presented in a clean three-color system
-                with smooth particle theme transitions.
+                Anyone can upload a photo straight from their phone, add a short caption, and watch
+                AERIS organize every month into a clean recap with one pinned Best Pic of the Month.
               </p>
 
               <div className="hero-actions">
-                <a className="btn btn-primary" href="#archive">
-                  Explore Archive <ArrowUpRight size={16} aria-hidden="true" />
+                <a className="btn btn-primary" href="#post">
+                  Post a Photo <ArrowUpRight size={16} aria-hidden="true" />
                 </a>
-                <a className="btn btn-outline" href="#about">
-                  About the Journal
-                </a>
-              </div>
-
-              <div className="hero-socials" aria-label="Quick links">
-                <a className="hero-social-link" href="#archive" aria-label="Cloud studies">
-                  <Cloud size={17} />
-                </a>
-                <a className="hero-social-link" href="#pillars" aria-label="Wind and weather">
-                  <Wind size={17} />
-                </a>
-                <a className="hero-social-link" href="#contact" aria-label="Send an inquiry">
-                  <Mail size={17} />
+                <a className="btn btn-outline" href="#summary">
+                  View Month Summary
                 </a>
               </div>
             </div>
 
-            {featured && (
+            {heroPost && (
               <div className="hero-image-showcase">
                 <figure className="profile-img-container">
                   <img
                     className="profile-img"
-                    src={imageUrl(featured.image, 960)}
-                    alt={featured.description}
+                    src={heroPost.imageUrl}
+                    alt={heroPost.caption}
                   />
                   <figcaption className="showcase-caption">
                     <div>
-                      <div className="showcase-title">{featured.title}</div>
+                      <div className="showcase-title">Best of {formatMonthLabel(heroPost.monthKey)}</div>
                       <div className="showcase-meta">
-                        {featured.location} · {featured.year}
+                        by {heroPost.author} · {heroPost.location}
                       </div>
                     </div>
-                    <span className="showcase-tag">{featured.cloudType}</span>
+                    <span className="showcase-tag">
+                      <Pin size={11} aria-hidden="true" /> {heroPost.category}
+                    </span>
                   </figcaption>
                 </figure>
               </div>
@@ -267,222 +328,318 @@ export default function App() {
           </div>
         </section>
 
-        <section className="section section-alt" id="about" aria-labelledby="about-heading">
+        <section className="section section-alt" id="summary" aria-labelledby="summary-heading">
           <div className="container">
             <div className="section-title-wrapper">
-              <h2 className="section-title" id="about-heading">
-                About <span className="accent-text">AERIS</span>
+              <h2 className="section-title" id="summary-heading">
+                Month-End <span className="accent-text">Summary</span>
               </h2>
               <p className="section-subtitle">
-                A structured field guide built to slow down and notice what happens above the horizon.
+                Automatic monthly recap of every sky, nature, and moon photo posted—plus the pinned
+                best picture of the month.
               </p>
             </div>
 
-            <div className="about-grid">
-              <div className="about-text surface-card">
-                <p>
-                  Every photograph in AERIS is recorded with its location, cloud classification,
-                  and lighting window. Rather than overwhelming the frame, the interface follows
-                  a strict 60 : 20 : 10 visual ratio so the imagery stays front and center.
-                </p>
-                <p>
-                  Switching between Light and Dark mode triggers a synchronized radial View
-                  Transition and GPU-friendly Canvas particle burst radiating from your cursor.
-                </p>
-              </div>
-
-              <div className="about-highlights">
-                {HIGHLIGHTS.map(({ icon: Icon, title, detail }) => (
-                  <article key={title} className="highlight-card">
-                    <div className="highlight-icon" aria-hidden="true">
-                      <Icon size={17} />
-                    </div>
-                    <h3 className="highlight-title">{title}</h3>
-                    <p className="highlight-detail">{detail}</p>
-                  </article>
-                ))}
-              </div>
-            </div>
-
-            <div className="pillars-banner" id="pillars">
-              <div className="pillars-header">
-                <span className="pillars-badge">Core Framework</span>
-                <span>Four principles behind every field note</span>
-              </div>
-              <div className="pillars-grid">
-                {PILLARS.map((pillar) => (
-                  <div key={pillar.letter} className="pillar-item">
-                    <span className="pillar-letter">{pillar.letter}</span>
-                    <span className="pillar-name">{pillar.name}</span>
-                    <span className="pillar-role">{pillar.role}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="section" id="archive" aria-labelledby="archive-heading">
-          <div className="container">
-            <div className="section-title-wrapper">
-              <h2 className="section-title" id="archive-heading">
-                Field <span className="accent-text">Archive</span>
-              </h2>
-              <p className="section-subtitle">
-                Selected atmospheric studies filtered by sky, cloud formation, and terrain.
-              </p>
-            </div>
-
-            <div className="filter-bar" role="group" aria-label="Filter archive by category">
-              {CATEGORIES.map((category) => {
-                const isActive = activeCategory === category;
+            <div className="month-selector" role="group" aria-label="Select month">
+              {availableMonths.map((monthKey) => {
+                const active = monthKey === selectedMonth;
                 return (
                   <button
-                    key={category}
+                    key={monthKey}
                     type="button"
-                    className={isActive ? 'filter-btn is-active' : 'filter-btn'}
-                    aria-pressed={isActive}
-                    onClick={() => setActiveCategory(category)}
+                    className={active ? 'filter-btn is-active' : 'filter-btn'}
+                    aria-pressed={active}
+                    onClick={() => setSelectedMonth(monthKey)}
                   >
-                    {category}
+                    <Calendar size={13} aria-hidden="true" style={{ marginInlineEnd: 6 }} />
+                    {formatMonthLabel(monthKey)}
                   </button>
                 );
               })}
             </div>
 
-            <div className="projects-grid">
-              {filteredPhotos.map((photo) => (
-                <article key={photo.id} className="project-card">
+            <div className="summary-grid">
+              <div className="surface-card">
+                <div className="summary-stats">
+                  <div className="stat-card">
+                    <span className="stat-value">{monthSummary.total}</span>
+                    <span className="stat-label">Photos Posted</span>
+                  </div>
+                  <div className="stat-card">
+                    <span className="stat-value">{monthSummary.topCategory ?? '—'}</span>
+                    <span className="stat-label">Top Subject</span>
+                  </div>
+                  <div className="stat-card">
+                    <span className="stat-value">{monthSummary.contributors}</span>
+                    <span className="stat-label">Contributors</span>
+                  </div>
+                  <div className="stat-card">
+                    <span className="stat-value">{monthSummary.totalLikes}</span>
+                    <span className="stat-label">Total Likes</span>
+                  </div>
+                </div>
+
+                <div className="summary-breakdown">
+                  {POST_CATEGORIES.map((cat) => {
+                    const count = monthSummary.counts[cat];
+                    const pct = monthSummary.total > 0 ? Math.round((count / monthSummary.total) * 100) : 0;
+                    return (
+                      <div key={cat} className="breakdown-row">
+                        <div className="breakdown-head">
+                          <span>{cat}</span>
+                          <span>
+                            {count} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="breakdown-track">
+                          <div className="breakdown-fill" style={{ inlineSize: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {monthSummary.pinnedPost ? (
+                <article className="pinned-spotlight">
                   <img
-                    className="project-thumb"
-                    src={imageUrl(photo.image, 480)}
-                    alt={photo.description}
-                    loading="lazy"
+                    className="pinned-spotlight__img"
+                    src={monthSummary.pinnedPost.imageUrl}
+                    alt={monthSummary.pinnedPost.caption}
                   />
-                  <div className="project-card-body">
-                    <div className="project-card-top">
-                      <span className="project-category">{photo.category}</span>
-                      <span className="project-id">#{photo.id}</span>
-                    </div>
-                    <h3 className="project-title">{photo.title}</h3>
-                    <p className="project-description">{photo.description}</p>
-                    <div className="project-tags">
-                      <span className="project-tag">{photo.location}</span>
-                      <span className="project-tag">{photo.cloudType}</span>
-                      <span className="project-tag">{photo.year}</span>
-                    </div>
+                  <div className="pinned-spotlight__body">
+                    <span className="pinned-badge">
+                      <Sparkles size={12} aria-hidden="true" /> Best Pic of {monthSummary.label}
+                    </span>
+                    <h3 className="project-title">{monthSummary.pinnedPost.caption}</h3>
+                    <p className="project-description">
+                      Captured by <strong>{monthSummary.pinnedPost.author}</strong> ·{' '}
+                      {monthSummary.pinnedPost.location} · {monthSummary.pinnedPost.capturedAt}
+                    </p>
                   </div>
                 </article>
-              ))}
+              ) : (
+                <div className="surface-card">
+                  <p>No photos posted for {monthSummary.label} yet.</p>
+                </div>
+              )}
             </div>
           </div>
         </section>
 
-        <section className="section section-alt" id="contact" aria-labelledby="contact-heading">
+        <section className="section" id="post" aria-labelledby="post-heading">
           <div className="container">
             <div className="section-title-wrapper">
-              <h2 className="section-title" id="contact-heading">
-                Get in <span className="accent-text">Touch</span>
+              <h2 className="section-title" id="post-heading">
+                Post a <span className="accent-text">Photo</span>
               </h2>
               <p className="section-subtitle">
-                Have a sky observation, print inquiry, or collaboration idea? Send a note below.
+                Upload any sky, nature, or moon photo from your phone and add a caption.
               </p>
             </div>
 
             <div className="contact-grid">
-              <div className="surface-card">
-                <h3>Journal Desk</h3>
-                <p>Available for editorial features, atmospheric studies, and print licensing.</p>
-
-                <ul className="contact-info-list">
-                  <li className="contact-info-item">
-                    <span className="contact-info-icon" aria-hidden="true">
-                      <Mail size={16} />
+              <label className="upload-dropzone" htmlFor="photo-file-input">
+                <input
+                  id="photo-file-input"
+                  className="upload-input-hidden"
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                />
+                {previewUrl ? (
+                  <img className="upload-preview" src={previewUrl} alt="Selected upload preview" />
+                ) : (
+                  <>
+                    <ImagePlus size={32} className="accent-text" aria-hidden="true" />
+                    <strong>{isCompressing ? 'Optimizing photo…' : 'Tap to choose a phone photo'}</strong>
+                    <span style={{ fontSize: '0.86rem', opacity: 0.78 }}>
+                      Sky, Nature, or Moon · JPG, PNG, WebP
                     </span>
-                    <div>
-                      <div className="contact-info-label">Email</div>
-                      <div className="contact-info-value">hello@aeris.journal</div>
-                    </div>
-                  </li>
-                  <li className="contact-info-item">
-                    <span className="contact-info-icon" aria-hidden="true">
-                      <MapPin size={16} />
-                    </span>
-                    <div>
-                      <div className="contact-info-label">Base</div>
-                      <div className="contact-info-value">Dolomites · Lofoten · Remote</div>
-                    </div>
-                  </li>
-                </ul>
-              </div>
+                  </>
+                )}
+              </label>
 
-              <form className="surface-card contact-form" onSubmit={handleSubmit}>
+              <form className="surface-card contact-form" onSubmit={handlePublish}>
+                <div className="form-group">
+                  <span className="form-label">Category</span>
+                  <div className="category-pills" role="group" aria-label="Photo category">
+                    {POST_CATEGORIES.map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        className={category === item ? 'filter-btn is-active' : 'filter-btn'}
+                        aria-pressed={category === item}
+                        onClick={() => setCategory(item)}
+                      >
+                        {item}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="post-caption">
+                    Caption
+                  </label>
+                  <textarea
+                    id="post-caption"
+                    className="form-input"
+                    rows={3}
+                    required
+                    placeholder="What did you see above you?"
+                    value={caption}
+                    onChange={(event) => {
+                      setPostNotice('');
+                      setCaption(event.target.value);
+                    }}
+                  />
+                </div>
+
                 <div className="form-row">
                   <div className="form-group">
-                    <label className="form-label" htmlFor="contact-name">
-                      Name
+                    <label className="form-label" htmlFor="post-author">
+                      Your Name
                     </label>
                     <input
-                      id="contact-name"
+                      id="post-author"
                       className="form-input"
                       type="text"
-                      required
-                      placeholder="Your name"
-                      value={formState.name}
-                      onChange={(event) => {
-                        setSubmitted(false);
-                        setFormState((prev) => ({ ...prev, name: event.target.value }));
-                      }}
+                      placeholder="e.g. Daksh"
+                      value={author}
+                      onChange={(event) => setAuthor(event.target.value)}
                     />
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label" htmlFor="contact-email">
-                      Email
+                    <label className="form-label" htmlFor="post-location">
+                      Location
                     </label>
                     <input
-                      id="contact-email"
+                      id="post-location"
                       className="form-input"
-                      type="email"
-                      required
-                      placeholder="you@example.com"
-                      value={formState.email}
-                      onChange={(event) => {
-                        setSubmitted(false);
-                        setFormState((prev) => ({ ...prev, email: event.target.value }));
-                      }}
+                      type="text"
+                      placeholder="City or spot"
+                      value={location}
+                      onChange={(event) => setLocation(event.target.value)}
                     />
                   </div>
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label" htmlFor="contact-message">
-                    Message
+                  <label className="form-label" htmlFor="post-date">
+                    Date Taken
                   </label>
-                  <textarea
-                    id="contact-message"
+                  <input
+                    id="post-date"
                     className="form-input"
-                    rows={4}
-                    required
-                    placeholder="Tell us about your project or observation..."
-                    value={formState.message}
-                    onChange={(event) => {
-                      setSubmitted(false);
-                      setFormState((prev) => ({ ...prev, message: event.target.value }));
-                    }}
+                    type="date"
+                    value={capturedAt}
+                    onChange={(event) => setCapturedAt(event.target.value)}
                   />
                 </div>
 
-                <button type="submit" className="btn btn-primary">
-                  Send Message <Send size={15} aria-hidden="true" />
+                <button type="submit" className="btn btn-primary" disabled={isCompressing}>
+                  Publish Photo <Upload size={15} aria-hidden="true" />
                 </button>
 
-                {submitted && (
+                {uploadError && (
+                  <p className="form-status" role="alert">
+                    {uploadError}
+                  </p>
+                )}
+
+                {postNotice && (
                   <p className="form-status" role="status">
-                    Note received — thank you for writing to AERIS.
+                    {postNotice}
                   </p>
                 )}
               </form>
+            </div>
+          </div>
+        </section>
+
+        <section className="section section-alt" id="gallery" aria-labelledby="gallery-heading">
+          <div className="container">
+            <div className="section-title-wrapper">
+              <h2 className="section-title" id="gallery-heading">
+                Community <span className="accent-text">Gallery</span>
+              </h2>
+              <p className="section-subtitle">
+                Browse everyone’s sky, nature, and moon shots—like your favorites or pin the Best
+                Pic of the Month.
+              </p>
+            </div>
+
+            <div className="filter-bar" role="group" aria-label="Filter gallery">
+              {CATEGORIES.map((cat) => {
+                const isActive = activeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={isActive ? 'filter-btn is-active' : 'filter-btn'}
+                    aria-pressed={isActive}
+                    onClick={() => setActiveCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                className={showAllMonths ? 'filter-btn is-active' : 'filter-btn'}
+                aria-pressed={showAllMonths}
+                onClick={() => setShowAllMonths((prev) => !prev)}
+              >
+                {showAllMonths ? 'All Months' : formatMonthLabel(selectedMonth)}
+              </button>
+            </div>
+
+            <div className="projects-grid">
+              {visiblePosts.map((post) => {
+                const isPinned = pins[post.monthKey] === post.id || monthSummary.pinnedPost?.id === post.id;
+                return (
+                  <article key={post.id} className="project-card">
+                    <img
+                      className="project-thumb"
+                      src={post.imageUrl}
+                      alt={post.caption}
+                      loading="lazy"
+                    />
+                    <div className="project-card-body">
+                      <div className="project-card-top">
+                        <span className="project-category">{post.category}</span>
+                        <span className="project-id">{post.capturedAt}</span>
+                      </div>
+                      <h3 className="project-title">{post.caption}</h3>
+                      <p className="project-description">
+                        by {post.author} · {post.location}
+                      </p>
+
+                      <div className="card-actions">
+                        <button
+                          type="button"
+                          className={post.likedByMe ? 'card-action-btn is-active' : 'card-action-btn'}
+                          onClick={() => handleToggleLike(post.id)}
+                        >
+                          <Heart size={13} aria-hidden="true" /> {post.likes}
+                        </button>
+
+                        <button
+                          type="button"
+                          className={isPinned ? 'card-action-btn is-active' : 'card-action-btn'}
+                          onClick={() => handlePinForMonth(post)}
+                        >
+                          <Pin size={13} aria-hidden="true" />
+                          {isPinned ? 'Pinned Best' : 'Pin Best'}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -500,9 +657,9 @@ export default function App() {
 
           <nav className="footer-links" aria-label="Footer navigation">
             <a href="#home">Home</a>
-            <a href="#about">About</a>
-            <a href="#archive">Archive</a>
-            <a href="#contact">Contact</a>
+            <a href="#summary">Summary</a>
+            <a href="#post">Post Photo</a>
+            <a href="#gallery">Gallery</a>
           </nav>
 
           <p className="footer-copy">© {new Date().getFullYear()} AERIS Sky Journal</p>
